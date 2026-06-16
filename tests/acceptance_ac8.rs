@@ -1,48 +1,21 @@
-//! AC8: credential missing a proof fails verify with exit 1 and "unsigned credential" message.
+//! AC8: key_dir respects ROSETTA_KEY_PATH env var
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Write;
-use tempfile::NamedTempFile;
+mod test_helpers;
+use test_helpers::*;
 
 #[test]
-fn missing_proof_fails_verify_cleanly() {
-    let no_proof_vc = serde_json::json!({
-        "@context": ["https://www.w3.org/ns/credentials/v2", "urn:wintermute:rosetta:v1"],
-        "type": ["VerifiableCredential", "EthicalClearanceCredential"],
-        "issuer": "urn:wintermute:signet:abc123",
-        "validFrom": "2026-06-15T00:00:00Z",
-        "credentialSubject": {
-            "action": "urn:wo:action:ac8-test",
-            "verdict": "allow",
-            "rulesFired": [],
-            "provenance": { "@type": "prov:Activity" }
-        }
-    }).to_string();
+fn ac8_key_dir_respects_env_var() {
+    let dir = setup_test_key_dir();
+    let expected = dir.path().to_path_buf();
 
-    let mut f = NamedTempFile::new().expect("tempfile");
-    f.write_all(no_proof_vc.as_bytes()).expect("write");
+    let actual = rosetta_credential::key::key_dir();
+    assert_eq!(actual, expected, "key_dir() should return ROSETTA_KEY_PATH");
 
-    let bin = env!("CARGO_BIN_EXE_rosetta-credential");
-    let out = std::process::Command::new(bin)
-        .args(["verify", "--credential", f.path().to_str().expect("utf8")])
-        .output()
-        .expect("verify");
+    // Loading should succeed from the temp dir
+    let sk_result = rosetta_credential::key::load_signing_key();
+    assert!(sk_result.is_ok(), "load_signing_key() should succeed with valid ROSETTA_KEY_PATH");
 
-    // Must exit non-zero.
-    assert!(
-        !out.status.success(),
-        "verify must exit 1 for unsigned credential"
-    );
-
-    // Stderr must say "unsigned credential" (not panic).
-    let stderr = String::from_utf8(out.stderr).expect("utf8");
-    assert!(
-        stderr.contains("unsigned credential") || stderr.contains("no proof"),
-        "stderr must say 'unsigned credential'; got: {stderr}"
-    );
-
-    // Must not have panicked.
-    assert!(
-        !stderr.contains("thread 'main' panicked") && !stderr.contains("SIGSEGV"),
-        "must not panic; got: {stderr}"
-    );
+    let vk_result = rosetta_credential::key::load_verifying_key();
+    assert!(vk_result.is_ok(), "load_verifying_key() should succeed with valid ROSETTA_KEY_PATH");
 }

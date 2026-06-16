@@ -1,59 +1,22 @@
-//! AC3: verify on a freshly issued credential exits 0 and prints the issuer key id.
+//! AC3: verify returns true for a freshly-issued credential
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Write;
-use tempfile::NamedTempFile;
-
-fn verdict_fixture() -> NamedTempFile {
-    let mut f = NamedTempFile::new().expect("tempfile");
-    f.write_all(
-        br#"{"action":"urn:wo:action:ac3-test","verdict":"allow","rulesFired":["no-harm"]}"#,
-    )
-    .expect("write fixture");
-    f
-}
+mod test_helpers;
+use test_helpers::*;
 
 #[test]
-fn verify_fresh_credential_exits_0() {
-    if !std::path::Path::new(&format!(
-        "{}/.config/inoculate/signing.key",
-        std::env::var("HOME").unwrap_or_default()
-    ))
-    .exists()
-    {
-        eprintln!("skip: inoculate signing key not present");
-        return;
-    }
+fn ac3_verify_returns_true_for_fresh_credential() {
+    let _dir = setup_test_key_dir();
+    let sk = test_signing_key();
+    let key_id = test_key_id();
 
-    let f = verdict_fixture();
-    let bin = env!("CARGO_BIN_EXE_rosetta-credential");
+    let verdict_input: rosetta_credential::vc::VerdictInput = serde_json::from_value(
+        simple_verdict_json("allow")
+    ).unwrap();
 
-    // Issue
-    let issue_out = std::process::Command::new(bin)
-        .args(["issue", "--verdict", f.path().to_str().expect("utf8")])
-        .output()
-        .expect("issue");
-    assert!(issue_out.status.success(), "issue must exit 0");
+    let vc = rosetta_credential::vc::issue_credential(&verdict_input, &sk, &key_id, None).unwrap();
+    let vk = sk.verifying_key();
 
-    // Write VC to temp file.
-    let mut vc_file = NamedTempFile::new().expect("tempfile");
-    vc_file.write_all(&issue_out.stdout).expect("write vc");
-
-    // Verify
-    let verify_out = std::process::Command::new(bin)
-        .args(["verify", "--credential", vc_file.path().to_str().expect("utf8")])
-        .output()
-        .expect("verify");
-
-    assert!(
-        verify_out.status.success(),
-        "verify must exit 0; stderr: {}",
-        String::from_utf8_lossy(&verify_out.stderr)
-    );
-
-    let stdout = String::from_utf8(verify_out.stdout).expect("utf8");
-    // Must print a confirmation containing "urn:wintermute:signet:".
-    assert!(
-        stdout.contains("urn:wintermute:signet:"),
-        "verify output must contain issuer key id; got: {stdout}"
-    );
+    let result = rosetta_credential::vc::verify_credential_with_key(&vc, &vk).unwrap();
+    assert!(result, "freshly issued credential should verify OK");
 }

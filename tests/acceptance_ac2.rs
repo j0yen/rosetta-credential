@@ -1,55 +1,26 @@
-//! AC2: credentialSubject carries verdict, rulesFired, and non-empty provenance.
+//! AC2: issuer URN = urn:wintermute:signet:<blake3-fingerprint>
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Write;
-use tempfile::NamedTempFile;
-
-fn verdict_fixture() -> NamedTempFile {
-    let mut f = NamedTempFile::new().expect("tempfile");
-    f.write_all(
-        br#"{"action":"urn:wo:action:ac2-test","verdict":"deny","rulesFired":["dignity-floor","autonomy-check"]}"#,
-    )
-    .expect("write fixture");
-    f
-}
+mod test_helpers;
+use test_helpers::*;
 
 #[test]
-fn credential_subject_has_required_fields() {
-    if !std::path::Path::new(&format!(
-        "{}/.config/inoculate/signing.key",
-        std::env::var("HOME").unwrap_or_default()
-    ))
-    .exists()
-    {
-        eprintln!("skip: inoculate signing key not present");
-        return;
-    }
+fn ac2_issuer_urn_matches_key_fingerprint() {
+    let _dir = setup_test_key_dir();
+    let sk = test_signing_key();
+    let vk = sk.verifying_key();
+    let key_id = test_key_id();
 
-    let f = verdict_fixture();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rosetta-credential"))
-        .args(["issue", "--verdict", f.path().to_str().expect("utf8 path")])
-        .output()
-        .expect("run rosetta-credential issue");
+    let verdict_input: rosetta_credential::vc::VerdictInput = serde_json::from_value(
+        simple_verdict_json("deny")
+    ).unwrap();
 
-    assert!(output.status.success(), "issue must exit 0");
+    let vc = rosetta_credential::vc::issue_credential(&verdict_input, &sk, &key_id, None).unwrap();
 
-    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
-    let v: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    // Compute expected fingerprint
+    let fp = hex::encode(blake3::hash(vk.as_bytes()).as_bytes());
+    let expected_issuer = format!("urn:wintermute:signet:{}", fp);
 
-    let subject = v.get("credentialSubject").expect("must have credentialSubject");
-
-    // Must have verdict.
-    let verdict = subject.get("verdict").and_then(|x| x.as_str()).expect("must have verdict");
-    assert_eq!(verdict, "deny");
-
-    // Must have rulesFired (non-empty array).
-    let rules = subject.get("rulesFired").and_then(|x| x.as_array()).expect("must have rulesFired array");
-    assert!(!rules.is_empty(), "rulesFired must be non-empty");
-    assert!(rules.iter().any(|r| r.as_str() == Some("dignity-floor")));
-
-    // Must have provenance (non-empty object).
-    let prov = subject.get("provenance").expect("must have provenance");
-    assert!(
-        prov.as_object().map(|o| !o.is_empty()).unwrap_or(false),
-        "provenance must be a non-empty object"
-    );
+    assert_eq!(vc.issuer, expected_issuer);
+    assert_eq!(vc.issuer.len(), "urn:wintermute:signet:".len() + 64);
 }

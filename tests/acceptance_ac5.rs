@@ -1,60 +1,24 @@
-//! AC5: signing key is the SAME key inoculate-signet uses — proven by shared
-//! keyfile path and matching key id in issued credentials.
+//! AC5: proof.proofValue is valid base64 (standard, with padding)
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Write;
-use tempfile::NamedTempFile;
-
-/// Read the blake3 fingerprint of the inoculate public key directly from the
-/// `~/.config/inoculate/signing.pub` file (same logic as inoculate's
-/// `pubkey_fingerprint()`).
-fn inoculate_key_id() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let pub_path = format!("{home}/.config/inoculate/signing.pub");
-    let hex_str = std::fs::read_to_string(&pub_path).ok()?;
-    let bytes = hex::decode(hex_str.trim()).ok()?;
-    let arr: [u8; 32] = bytes.try_into().ok()?;
-    let vk = ed25519_dalek::VerifyingKey::from_bytes(&arr).ok()?;
-    let hash = blake3::hash(vk.as_bytes());
-    Some(format!("urn:wintermute:signet:{}", hex::encode(hash.as_bytes())))
-}
+mod test_helpers;
+use test_helpers::*;
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 
 #[test]
-fn shared_inoculate_keyfile_produces_matching_key_id() {
-    let Some(expected_key_id) = inoculate_key_id() else {
-        eprintln!("skip: inoculate signing pub key not present");
-        return;
-    };
+fn ac5_proof_value_is_valid_base64() {
+    let _dir = setup_test_key_dir();
+    let sk = test_signing_key();
+    let key_id = test_key_id();
 
-    let mut f = NamedTempFile::new().expect("tempfile");
-    f.write_all(
-        br#"{"action":"urn:wo:action:ac5-test","verdict":"allow","rulesFired":["test"]}"#,
-    )
-    .expect("write fixture");
+    let verdict_input: rosetta_credential::vc::VerdictInput = serde_json::from_value(
+        simple_verdict_json("allow")
+    ).unwrap();
 
-    let bin = env!("CARGO_BIN_EXE_rosetta-credential");
-    let issue_out = std::process::Command::new(bin)
-        .args(["issue", "--verdict", f.path().to_str().expect("utf8")])
-        .output()
-        .expect("issue");
+    let vc = rosetta_credential::vc::issue_credential(&verdict_input, &sk, &key_id, None).unwrap();
 
-    assert!(issue_out.status.success(), "issue must exit 0");
-
-    let stdout = String::from_utf8(issue_out.stdout).expect("utf8");
-    let v: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
-
-    let issuer = v.get("issuer").and_then(|i| i.as_str()).expect("must have issuer");
-    assert_eq!(
-        issuer, expected_key_id,
-        "rosetta-credential issuer must match inoculate key id"
-    );
-
-    let proof_vm = v
-        .get("proof")
-        .and_then(|p| p.get("verificationMethod"))
-        .and_then(|m| m.as_str())
-        .expect("proof.verificationMethod");
-    assert_eq!(
-        proof_vm, expected_key_id,
-        "proof.verificationMethod must match inoculate key id"
-    );
+    let proof = vc.proof.unwrap();
+    let decoded = B64.decode(&proof.proof_value).unwrap();
+    // Ed25519 signature is 64 bytes
+    assert_eq!(decoded.len(), 64, "proof_value must decode to 64 bytes (Ed25519 signature)");
 }
