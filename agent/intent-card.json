@@ -1,0 +1,118 @@
+{
+  "schema": "autobuilder.intent_card.v1",
+  "intent_slug": "rosetta-credential",
+  "prd_source": "/home/jsy/wintermute/autobuilder/PRD-rosetta-credential.md",
+  "root_motivation": "ousia-guard ethical verdicts leave this laptop unsigned and unverifiable by third parties; wrapping them as W3C Verifiable Credentials signed with the same Ed25519 key inoculate-signet uses makes an ethical clearance portable and cryptographically auditable without trusting the issuer machine.",
+  "user_persona": "Joe Yen running wintermute on an Arch Linux laptop; produces ethical clearances for consequential automated actions and wants those clearances to be auditable by collaborators or future automated systems off-box.",
+  "unfakeable_metric": {
+    "name": "acceptance_tests_passing",
+    "lower_is_better": false,
+    "harness_command": "cargo test --workspace 2>&1 | grep -c 'test.*ok'",
+    "target": 8
+  },
+  "acceptance_criteria": [
+    {
+      "id": "AC1",
+      "level": "MUST",
+      "description": "rosetta-credential issue --verdict <fixture> emits a JSON-LD document that parses as valid JSON and contains @context, type including VerifiableCredential, issuer, credentialSubject, and a proof.",
+      "test": "tests/acceptance_ac1.rs::issue_emits_valid_jsonld"
+    },
+    {
+      "id": "AC2",
+      "level": "MUST",
+      "description": "The credentialSubject carries the verdict, the rulesFired list, and an embedded PROV-O provenance object (non-empty).",
+      "test": "tests/acceptance_ac2.rs::credential_subject_has_required_fields"
+    },
+    {
+      "id": "AC3",
+      "level": "MUST",
+      "description": "rosetta-credential verify on a freshly issued credential exits 0 and prints a confirmation including the issuer key id.",
+      "test": "tests/acceptance_ac3.rs::verify_fresh_credential_exits_0"
+    },
+    {
+      "id": "AC4",
+      "level": "MUST",
+      "description": "Tampering with any byte of credentialSubject (e.g. flipping deny to allow) and re-running verify exits 1 with a signature-mismatch diagnostic.",
+      "test": "tests/acceptance_ac4.rs::tampered_credential_fails_verify"
+    },
+    {
+      "id": "AC5",
+      "level": "MUST",
+      "description": "The signing key is the same key/identity inoculate-signet uses — proven by shared keyfile path (~/.config/inoculate/signing.key) and matching key id in issued credentials.",
+      "test": "tests/acceptance_ac5.rs::shared_inoculate_keyfile_produces_matching_key_id"
+    },
+    {
+      "id": "AC6",
+      "level": "MUST",
+      "description": "rosetta-credential inspect prints the subject and proof metadata without performing verification, and exits 0 even for an invalid signature.",
+      "test": "tests/acceptance_ac6.rs::inspect_exits_0_even_for_invalid_sig"
+    },
+    {
+      "id": "AC7",
+      "level": "MUST",
+      "description": "The proof records the v1 canonicalization method explicitly (sorted-key JSON-LD serialization).",
+      "test": "tests/acceptance_ac7.rs::proof_records_canonicalization_method"
+    },
+    {
+      "id": "AC8",
+      "level": "MUST",
+      "description": "A credential missing a proof fails verify with exit 1 and a clear 'unsigned credential' message (not a panic).",
+      "test": "tests/acceptance_ac8.rs::missing_proof_fails_verify_cleanly"
+    }
+  ],
+  "scope": [
+    "W3C VC Data Model 2.0 JSON-LD credential assembly (issue subcommand)",
+    "Ed25519 signing using inoculate-signet's keyfile at ~/.config/inoculate/signing.key",
+    "Offline signature verification (verify subcommand)",
+    "Credential inspection without verification (inspect subcommand)",
+    "v1 sorted-key JSON-LD canonicalization with explicit method recording in proof",
+    "Embedded PROV-O provenance as credentialSubject.provenance object"
+  ],
+  "non_goals": [
+    "Full RDFC-1.0 RDF Dataset Canonicalization (v1 uses sorted-key JSON-LD; upgrade path documented in README)",
+    "Network calls for DID resolution or external VC registry lookup",
+    "Credential revocation or status list management",
+    "Multiple key management or key rotation (reuses inoculate's single keypair)",
+    "rosetta-prov subprocess invocation (provenance built inline, no shell-out)",
+    "Service endpoint or HTTP API surface"
+  ],
+  "hard_constraints": {
+    "rust_edition": "2021",
+    "target_kind": "cli",
+    "deny_unsafe": true,
+    "max_deps": 12,
+    "msrv": "1.85",
+    "additional": {
+      "key_reuse": "MUST read ~/.config/inoculate/signing.key; MUST NOT generate a parallel key",
+      "no_subprocess": "Core credential creation must be pure Rust; no subprocess calls required"
+    }
+  },
+  "five_whys_trace": [
+    {
+      "why": 1,
+      "q": "Why wrap an ousia-guard verdict in a W3C VC?",
+      "a": "Because an ethical clearance leaving this laptop is unverifiable by third parties without trusting the issuer machine; a VC with a cryptographic proof makes the claim self-contained."
+    },
+    {
+      "why": 2,
+      "q": "Why does it need to be verifiable by third parties?",
+      "a": "Because wintermute already acts on behalf of Joe and increasingly delegates to other machines (constellation fleet); those machines need to audit clearances without re-running the guard logic."
+    },
+    {
+      "why": 3,
+      "q": "Why is inoculate-signet's key the right one to sign with?",
+      "a": "Because inoculate-signet already manages a stable Ed25519 identity for this machine (strain signing), so reusing its keypair ties the ethical clearance to the same provenance identity — one key, one identity, auditable across all wintermute outputs."
+    }
+  ],
+  "ambiguities_resolved": [
+    {
+      "question": "Should signing use inoculate-signet as a crate dep or share the keyfile?",
+      "resolution": "Share the keyfile at ~/.config/inoculate/signing.key using the same ed25519-dalek read path inoculate uses; no crate dep needed, avoids duplication."
+    },
+    {
+      "question": "Does rosetta-prov need to be available as a subprocess?",
+      "resolution": "No; provenance is built inline in Rust. The PRD says 'or shells to it' — we take the pure-Rust path for self-containment."
+    }
+  ],
+  "created_at": "2026-06-15T00:00:00Z"
+}
